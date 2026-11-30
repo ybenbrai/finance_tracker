@@ -10,10 +10,24 @@ function toLabel(value) {
     .join(' ')
 }
 
-export default function ExpensePieChart({ categories, categoryMeta = {}, currency, locale, labels }) {
+export default function ExpensePieChart({
+  categories,
+  categoryMeta = {},
+  extraSlices = [],
+  currency,
+  locale,
+  labels,
+}) {
   const theme = useChartTheme()
-  const data = Object.entries(categories)
-    .map(([name, value]) => ({ name, label: toLabel(name), value: toNumber(value) }))
+  const data = [
+    ...Object.entries(categories).map(([name, value]) => ({
+      name,
+      label: toLabel(name),
+      icon: categoryMeta[name]?.icon,
+      value: toNumber(value),
+    })),
+    ...extraSlices.map((slice) => ({ ...slice, value: toNumber(slice.value) })),
+  ]
     .filter((item) => item.value > 0)
     .sort((a, b) => b.value - a.value)
   const total = data.reduce((sum, item) => sum + item.value, 0)
@@ -66,7 +80,7 @@ export default function ExpensePieChart({ categories, categoryMeta = {}, currenc
                   style={{ backgroundColor: CATEGORY_COLORS[index % CATEGORY_COLORS.length] }}
                 />
                 <span className="truncate text-slate-300">
-                  {categoryMeta[entry.name]?.icon ? `${categoryMeta[entry.name].icon} ` : ''}
+                  {entry.icon ? `${entry.icon} ` : ''}
                   {entry.label}
                 </span>
                 <span className="ms-auto tabular-nums text-slate-100">

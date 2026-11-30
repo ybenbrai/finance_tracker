@@ -10,6 +10,7 @@ import ImportExportPanel from './components/ImportExportPanel'
 import NumberInput from './components/NumberInput'
 import IconPicker from './components/IconPicker'
 import ConfirmModal from './components/ConfirmModal'
+import OneOffPurchases from './components/OneOffPurchases'
 import SettingsMenu from './components/SettingsMenu'
 import Toast from './components/Toast'
 import {
@@ -86,6 +87,31 @@ function buildBenefitOpeningBalancesMap(incoming = {}) {
 
 const MAX_FORECAST_HORIZON = 12
 
+function createId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+/** One-time purchases: only affect the month they belong to (never forecasts or duplicates). */
+function normalizeOneOffs(list) {
+  if (!Array.isArray(list)) {
+    return []
+  }
+  return list
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => ({
+      id: String(item.id || createId()),
+      name: String(item.name ?? '').slice(0, 80),
+      amount: Math.max(0, toNumber(item.amount)),
+    }))
+}
+
+function sumOneOffs(list) {
+  return (list || []).reduce((sum, item) => sum + toNumber(item.amount), 0)
+}
+
 function clampForecastHorizon(value, fallback) {
   const parsed = Math.round(Number(value))
   if (!Number.isFinite(parsed) || parsed < 1) {
@@ -116,6 +142,7 @@ function buildMonth(id, categories) {
     income: 0,
     extraIncome: 0,
     categories: buildCategoryMap(categories),
+    oneOffs: [],
     benefitUsage: buildBenefitUsageMap(),
   }
 }
@@ -180,6 +207,7 @@ function normalizeState(rawState) {
       income: toNumber(month?.income),
       extraIncome: toNumber(month?.extraIncome),
       categories,
+      oneOffs: normalizeOneOffs(month?.oneOffs),
       benefitUsage: buildBenefitUsageMap(month?.benefitUsage),
     }
   })
@@ -261,6 +289,7 @@ function financeReducer(state, action) {
         id: newMonthId,
         label: monthLabelFromId(newMonthId),
         categories: { ...activeMonth.categories },
+        oneOffs: [],
         benefitUsage: buildBenefitUsageMap(activeMonth.benefitUsage),
       }
 
@@ -316,6 +345,61 @@ function financeReducer(state, action) {
                   [category]: toNumber(value),
                 },
               }
+            : month,
+        ),
+      }
+    }
+
+    case 'ADD_ONE_OFF': {
+      const { monthId, name, amount } = action.payload
+      const trimmed = String(name || '').trim()
+      if (!trimmed) {
+        return state
+      }
+      const item = { id: createId(), name: trimmed.slice(0, 80), amount: Math.max(0, toNumber(amount)) }
+      return {
+        ...state,
+        months: state.months.map((month) =>
+          month.id === monthId ? { ...month, oneOffs: [...(month.oneOffs || []), item] } : month,
+        ),
+      }
+    }
+
+    case 'UPDATE_ONE_OFF': {
+      const { monthId, id, field, value } = action.payload
+      if (field !== 'name' && field !== 'amount') {
+        return state
+      }
+      return {
+        ...state,
+        months: state.months.map((month) =>
+          month.id === monthId
+            ? {
+                ...month,
+                oneOffs: (month.oneOffs || []).map((item) =>
+                  item.id === id
+                    ? {
+                        ...item,
+                        [field]:
+                          field === 'amount'
+                            ? Math.max(0, toNumber(value))
+                            : String(value ?? '').slice(0, 80),
+                      }
+                    : item,
+                ),
+              }
+            : month,
+        ),
+      }
+    }
+
+    case 'REMOVE_ONE_OFF': {
+      const { monthId, id } = action.payload
+      return {
+        ...state,
+        months: state.months.map((month) =>
+          month.id === monthId
+            ? { ...month, oneOffs: (month.oneOffs || []).filter((item) => item.id !== id) }
             : month,
         ),
       }
@@ -512,23 +596,30 @@ function computeRows(months, benefitsSettings, benefitOpeningBalances) {
     return acc
   }, {})
 
-  return months.map((month) => {
-    const totalExpenses = Object.values(month.categories).reduce(
+  return months.map((month, monthIndex) => {
+    const categoryExpenses = Object.values(month.categories).reduce(
       (sum, value) => sum + toNumber(value),
       0,
     )
+    const oneOffTotal = sumOneOffs(month.oneOffs)
+    const totalExpenses = categoryExpenses + oneOffTotal
     const cashRemaining = toNumber(month.income) + toNumber(month.extraIncome) - totalExpenses
 
     const benefits = Object.keys(BENEFIT_WALLETS).reduce((acc, key) => {
       const settings = benefitsSettings[key]
-      const credited = settings.enabled ? toNumber(settings.monthlyCredit) : 0
-      const configuredOpening = Math.max(0, toNumber(benefitOpeningBalances?.[key]))
-      const startBalance =
-        settings.rollover
+      const refill = settings.enabled ? toNumber(settings.monthlyCredit) : 0
+      // The starting balance is what was on the card on the 1st of the first tracked month,
+      // so that month gets no extra refill. Every later month is refilled on its 1st.
+      const isFirstMonth = monthIndex === 0
+      const credited = isFirstMonth ? 0 : refill
+      const carried = isFirstMonth
+        ? Math.max(0, toNumber(benefitOpeningBalances?.[key]))
+        : settings.rollover
           ? toNumber(runningBalances[key])
-          : Math.max(0, configuredOpening - credited)
+          : 0
+      const startBalance = carried + credited
       const used = Math.max(0, toNumber(month.benefitUsage?.[key]))
-      const endBalance = Math.max(0, startBalance + credited - used)
+      const endBalance = Math.max(0, startBalance - used)
 
       runningBalances[key] = endBalance
       acc[key] = {
@@ -547,6 +638,8 @@ function computeRows(months, benefitsSettings, benefitOpeningBalances) {
 
     return {
       ...month,
+      categoryExpenses,
+      oneOffTotal,
       totalExpenses,
       cashRemaining,
       benefitNet,
@@ -623,6 +716,7 @@ function appStateToCsv(state) {
     ...benefitKeys.map((key) => `benefitCredit:${key}`),
     ...benefitKeys.map((key) => `benefitRollover:${key}`),
     ...benefitKeys.map((key) => `benefitEnabled:${key}`),
+    'oneOffs',
   ]
 
   const lines = state.months.map((month) => {
@@ -653,6 +747,11 @@ function appStateToCsv(state) {
     benefitKeys.forEach((key) => {
       row.push(Boolean(state.benefitsSettings?.[key]?.enabled))
     })
+    row.push(
+      JSON.stringify(
+        (month.oneOffs || []).map(({ name, amount }) => ({ name, amount: toNumber(amount) })),
+      ),
+    )
     return row.map(toCsvValue).join(',')
   })
 
@@ -713,6 +812,8 @@ function csvToAppState(csvText) {
       key: item.name.replace('benefitEnabled:', ''),
     }))
 
+  const oneOffsColumnIndex = header.indexOf('oneOffs')
+
   const categories = categoryColumns.map((item) => item.category)
   const customCategories = categories.filter((category) => !DEFAULT_CATEGORIES.includes(category))
   const removedDefaultCategories = DEFAULT_CATEGORIES.filter(
@@ -741,12 +842,22 @@ function csvToAppState(csvText) {
       return acc
     }, {})
 
+    let oneOffs = []
+    if (oneOffsColumnIndex >= 0 && values[oneOffsColumnIndex]) {
+      try {
+        oneOffs = normalizeOneOffs(JSON.parse(values[oneOffsColumnIndex]))
+      } catch {
+        oneOffs = []
+      }
+    }
+
     return {
       id,
       label,
       income,
       extraIncome,
       categories: monthCategories,
+      oneOffs,
       benefitUsage,
       currency,
       includeBenefitsInNet,
@@ -883,9 +994,9 @@ function App() {
       const benefits = Object.keys(BENEFIT_WALLETS).reduce((acc, key) => {
         const settings = state.benefitsSettings[key]
         const credited = settings.enabled ? toNumber(settings.monthlyCredit) : 0
-        const startBalance = settings.rollover ? toNumber(baseBalances[key]) : 0
-        const used = toNumber(usageByBenefit[key])
-        const endBalance = Math.max(0, startBalance + credited - used)
+        const startBalance = (settings.rollover ? toNumber(baseBalances[key]) : 0) + credited
+        const used = Math.min(startBalance, toNumber(usageByBenefit[key]))
+        const endBalance = Math.max(0, startBalance - used)
 
         baseBalances[key] = endBalance
         acc[key] = {
@@ -956,6 +1067,7 @@ function App() {
     )
   const displayForecastRows = hasForecastData ? forecastRows : []
   const benefitEntries = Object.entries(BENEFIT_WALLETS)
+  const firstMonthLabel = displayActualRows[0]?.label ?? ''
   const benefitBreakdownData = benefitEntries.map(([key, config]) => ({
     name: `${config.icon} ${config.name}`,
     value: toNumber(activeMonth?.benefits?.[key]?.used),
@@ -1304,12 +1416,34 @@ function App() {
                     +
                   </button>
                 </div>
+
+                <OneOffPurchases
+                  items={activeMonth.oneOffs || []}
+                  currency={state.currency}
+                  currencyLabel={currencyLabel}
+                  locale={selectedLocale}
+                  labels={labels}
+                  onAdd={({ name, amount }) =>
+                    dispatch({ type: 'ADD_ONE_OFF', payload: { monthId: activeMonth.id, name, amount } })
+                  }
+                  onUpdate={(id, field, value) =>
+                    dispatch({ type: 'UPDATE_ONE_OFF', payload: { monthId: activeMonth.id, id, field, value } })
+                  }
+                  onRemove={(id) =>
+                    dispatch({ type: 'REMOVE_ONE_OFF', payload: { monthId: activeMonth.id, id } })
+                  }
+                />
               </div>
 
               <div className="space-y-4">
                 <ExpensePieChart
                   categories={activeMonth.categories}
                   categoryMeta={state.categoryMeta}
+                  extraSlices={
+                    activeMonth.oneOffTotal > 0
+                      ? [{ name: '__oneOffs', label: labels.oneOffSlice, icon: '🛍️', value: activeMonth.oneOffTotal }]
+                      : []
+                  }
                   currency={state.currency}
                   locale={selectedLocale}
                   labels={labels}
@@ -1357,7 +1491,12 @@ function App() {
                         </div>
 
                         <div>
-                            <p className="mb-1 text-xs text-slate-400">{labels.currentAmount}</p>
+                            <p
+                              className="mb-1 truncate text-xs text-slate-400"
+                              title={labels.startingBalanceHint(firstMonthLabel)}
+                            >
+                              {labels.currentAmount}
+                            </p>
                           <div className="relative">
                             <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs text-slate-400">
                               {currencyLabel}
@@ -1423,9 +1562,7 @@ function App() {
                                     benefitKey: key,
                                     value: Math.max(
                                       0,
-                                      toNumber(benefitMonth?.startBalance) +
-                                        toNumber(benefitMonth?.credited) -
-                                        toNumber(balanceNow),
+                                      toNumber(benefitMonth?.startBalance) - toNumber(balanceNow),
                                     ),
                                   },
                                 })
@@ -1439,6 +1576,19 @@ function App() {
                           <p className="text-[11px] text-slate-400">{labels.usedThisMonth}</p>
                           <p className="text-sm font-semibold text-cyan-300">
                             {formatCurrency(benefitMonth?.used ?? 0, state.currency, selectedLocale)}
+                          </p>
+                          <p
+                            className="mt-1 text-[11px] text-slate-400"
+                            title={
+                              benefitMonth?.credited
+                                ? labels.refillAdded(formatCurrency(benefitMonth.credited, state.currency, selectedLocale))
+                                : undefined
+                            }
+                          >
+                            {labels.startOfMonth}:{' '}
+                            <span className="tabular-nums text-slate-300">
+                              {formatCurrency(benefitMonth?.startBalance ?? 0, state.currency, selectedLocale)}
+                            </span>
                           </p>
                         </div>
                       </div>
