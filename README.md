@@ -47,7 +47,7 @@
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 20.19+ (22 recommended)
 
 ### Install & Run
 
@@ -80,6 +80,7 @@ npm run preview
 │   └── main.jsx      # App entry point
 ├── public/           # Static assets served at root
 ├── vite.config.js
+├── wrangler.jsonc    # Cloudflare deploy config
 └── eslint.config.js
 ```
 
@@ -92,6 +93,29 @@ npm run preview
 
 - Benefits balances are intentionally tracked separately from cash savings.
 - Forecast output depends on historical data quality and should be treated as an estimate, not financial advice.
+
+## ☁️ Deploy on Cloudflare
+
+The app is a static Vite build served by Cloudflare Workers (static assets). Config lives in `wrangler.jsonc`, and the Node version is pinned in `.node-version`.
+
+**Git integration (recommended)** — in the Cloudflare dashboard, connect this repo under **Workers & Pages → Create → Import a repository** and use:
+
+| Setting | Value |
+|---|---|
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
+
+Every push to `main` then builds and deploys automatically.
+
+> Using a classic **Pages** project instead? Set the build command to `npm run build` and the output directory to `dist`.
+
+**From your machine:**
+
+```bash
+npx wrangler login   # once
+npm run deploy       # build + wrangler deploy
+npm run cf:dev       # preview locally on Cloudflare's runtime
+```
 
 ## 🌐 Deploy on GitHub Pages
 
