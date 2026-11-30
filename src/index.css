@@ -148,11 +148,21 @@ body {
   color: rgb(var(--text-400)) !important;
 }
 
-.bg-indigo-500,
-.bg-indigo-500\/20,
-.bg-indigo-500\/15,
-.bg-indigo-500\/10 {
+.bg-indigo-500 {
   background-color: rgb(var(--accent-500) / 0.85) !important;
+}
+
+/* Soft tints must stay soft: keep their transparency instead of becoming solid accent fills. */
+.bg-indigo-500\/20 {
+  background-color: rgb(var(--accent-500) / 0.2) !important;
+}
+
+.bg-indigo-500\/15 {
+  background-color: rgb(var(--accent-500) / 0.15) !important;
+}
+
+.bg-indigo-500\/10 {
+  background-color: rgb(var(--accent-500) / 0.1) !important;
 }
 
 .text-indigo-50,
@@ -168,9 +178,22 @@ body {
   border-color: rgb(var(--accent-400)) !important;
 }
 
-.hover\:bg-indigo-400:hover,
-.hover\:bg-indigo-500\/15:hover {
+.hover\:bg-indigo-400:hover {
   background-color: rgb(var(--accent-400) / 0.7) !important;
+}
+
+.hover\:bg-indigo-500\/15:hover {
+  background-color: rgb(var(--accent-500) / 0.15) !important;
+}
+
+/* Popovers and toasts sit above content, so they need an opaque surface. */
+.settings-panel,
+.surface-solid {
+  background-color: rgb(var(--surface-900)) !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 .app-header-card {
@@ -223,6 +246,12 @@ html[dir='rtl'] .pl-10 {
 
 html[dir='rtl'] .pr-3 {
   padding-right: 0.75rem;
+  padding-left: 0.75rem;
+}
+
+/* Inputs with a currency prefix use both pl-10 and pr-3; keep room for the prefix on the right in RTL. */
+html[dir='rtl'] .pl-10.pr-3 {
+  padding-right: 2.5rem;
   padding-left: 0.75rem;
 }
 

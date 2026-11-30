@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-export default function IconPicker({ value, onChange, options }) {
+export default function IconPicker({ value, onChange, options, labels }) {
   const [isOpen, setIsOpen] = useState(false)
   const [query, setQuery] = useState('')
 
@@ -29,19 +29,19 @@ export default function IconPicker({ value, onChange, options }) {
         type="button"
         onClick={() => setIsOpen((open) => !open)}
         className="inline-flex h-11 w-full items-center justify-center rounded-lg border border-slate-600 bg-slate-900 text-lg text-slate-100 outline-none ring-indigo-400/40 focus:ring"
-        aria-label="Choose icon"
-        title="Choose icon"
+        aria-label={labels.chooseIcon}
+        title={labels.chooseIcon}
       >
         {value || '✨'}
       </button>
 
       {isOpen ? (
-        <div className="absolute left-0 z-30 mt-2 w-72 rounded-xl border border-slate-700 bg-slate-900 p-3 shadow-2xl">
+        <div className="absolute start-0 z-30 mt-2 w-72 rounded-xl border border-slate-700 bg-slate-900 p-3 shadow-2xl">
           <input
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search icons"
+            placeholder={labels.searchIcons}
             className="mb-2 w-full rounded-md border border-slate-600 bg-slate-900 px-3 py-2 text-sm text-slate-100 outline-none ring-indigo-400/40 focus:ring"
           />
 
@@ -64,7 +64,7 @@ export default function IconPicker({ value, onChange, options }) {
           </div>
 
           {!filteredOptions.length ? (
-            <p className="mt-2 text-xs text-slate-400">No icon found for that search.</p>
+            <p className="mt-2 text-xs text-slate-400">{labels.noIconFound}</p>
           ) : null}
         </div>
       ) : null}

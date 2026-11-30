@@ -71,10 +71,10 @@ export const CATEGORY_ICON_OPTIONS = [
 
 export const LANGUAGE_OPTIONS = [
   { code: 'en', label: 'English', locale: 'en-US' },
-  { code: 'fr', label: 'French', locale: 'fr-FR' },
-  { code: 'ar', label: 'Arabic', locale: 'ar-MA' },
-  { code: 'es', label: 'Spanish', locale: 'es-ES' },
-  { code: 'ru', label: 'Russian', locale: 'ru-RU' },
+  { code: 'fr', label: 'Français', locale: 'fr-FR' },
+  { code: 'ar', label: 'العربية', locale: 'ar-MA' },
+  { code: 'es', label: 'Español', locale: 'es-ES' },
+  { code: 'ru', label: 'Русский', locale: 'ru-RU' },
 ]
 
 export const THEME_OPTIONS = [

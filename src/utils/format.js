@@ -43,3 +43,12 @@ export function parseFormattedNumber(value) {
 
   return parsed
 }
+
+export function formatCompactCurrency(value, currency = 'USD', locale = 'en-US') {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(toNumber(value))
+}

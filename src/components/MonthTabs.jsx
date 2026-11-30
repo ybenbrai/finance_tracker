@@ -22,19 +22,23 @@ export default function MonthTabs({
                 : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
             }`}
           >
-            <button onClick={() => onSelectMonth(month.id)} className="px-1 py-1">
+            <button
+              onClick={() => onSelectMonth(month.id)}
+              aria-current={isActive ? 'true' : undefined}
+              className="px-1 py-1"
+            >
               {month.label}
             </button>
             {months.length > 1 ? (
               <button
                 onClick={() => onDeleteMonth(month.id)}
-                className={`rounded px-1 leading-none ${
+                className={`rounded p-0.5 leading-none transition ${
                   isActive
-                    ? 'text-slate-900 hover:bg-slate-900/20'
-                    : 'text-slate-400 hover:bg-slate-700'
+                    ? 'text-white/80 hover:bg-black/20 hover:text-white'
+                    : 'text-slate-400 hover:bg-slate-700 hover:text-rose-300'
                 }`}
-                aria-label={`Delete ${month.label}`}
-                title={`Delete ${month.label}`}
+                aria-label={labels.deleteMonthAria(month.label)}
+                title={labels.deleteMonthAria(month.label)}
               >
                 <TrashIcon className="h-3.5 w-3.5" />
               </button>

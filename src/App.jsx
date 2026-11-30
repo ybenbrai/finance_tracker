@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import MonthTabs from './components/MonthTabs'
 import CategoryRow from './components/CategoryRow'
 import SummaryCards from './components/SummaryCards'
@@ -10,6 +10,8 @@ import ImportExportPanel from './components/ImportExportPanel'
 import NumberInput from './components/NumberInput'
 import IconPicker from './components/IconPicker'
 import ConfirmModal from './components/ConfirmModal'
+import SettingsMenu from './components/SettingsMenu'
+import Toast from './components/Toast'
 import {
   BENEFIT_WALLETS,
   CATEGORY_ICON_OPTIONS,
@@ -80,6 +82,16 @@ function buildBenefitOpeningBalancesMap(incoming = {}) {
     acc[key] = Math.max(0, toNumber(incoming?.[key]))
     return acc
   }, {})
+}
+
+const MAX_FORECAST_HORIZON = 12
+
+function clampForecastHorizon(value, fallback) {
+  const parsed = Math.round(Number(value))
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return fallback
+  }
+  return Math.min(MAX_FORECAST_HORIZON, parsed)
 }
 
 function titleCase(value) {
@@ -197,10 +209,7 @@ function normalizeState(rawState) {
     currency: CURRENCY_OPTIONS.some((option) => option.code === rawState?.currency)
       ? rawState.currency
       : 'USD',
-    forecastHorizon:
-      Number.isInteger(rawState?.forecastHorizon) && rawState.forecastHorizon > 0
-        ? rawState.forecastHorizon
-        : DEFAULT_FORECAST_HORIZON,
+    forecastHorizon: clampForecastHorizon(rawState?.forecastHorizon, DEFAULT_FORECAST_HORIZON),
   }
 }
 
@@ -483,7 +492,7 @@ function financeReducer(state, action) {
     case 'SET_FORECAST_HORIZON':
       return {
         ...state,
-        forecastHorizon: Math.max(1, toNumber(action.payload)),
+        forecastHorizon: clampForecastHorizon(action.payload, state.forecastHorizon),
       }
 
     case 'RESET_ALL_DATA':
@@ -797,6 +806,8 @@ function App() {
     message: '',
     onConfirm: null,
   })
+  const [toast, setToast] = useState(null)
+  const dismissToast = useCallback(() => setToast(null), [])
   const [newCategory, setNewCategory] = useState('')
   const [newCategoryIcon, setNewCategoryIcon] = useState('✨')
   const [newCategoryLabel, setNewCategoryLabel] = useState('')
@@ -934,6 +945,8 @@ function App() {
   const activeMonth =
     displayActualRows.find((month) => month.id === state.activeMonthId) ||
     displayActualRows[0]
+  const activeMonthIndex = displayActualRows.findIndex((month) => month.id === activeMonth?.id)
+  const previousMonth = activeMonthIndex > 0 ? displayActualRows[activeMonthIndex - 1] : null
   const hasForecastData =
     displayActualRows.some(
       (month) =>
@@ -988,14 +1001,19 @@ function App() {
 
     const text = await file.text()
 
+    const name = file.name.toLowerCase()
     try {
-      if (file.name.toLowerCase().endsWith('.json')) {
+      if (name.endsWith('.json')) {
         dispatch({ type: 'IMPORT_STATE', payload: JSON.parse(text) })
-      } else if (file.name.toLowerCase().endsWith('.csv')) {
+      } else if (name.endsWith('.csv')) {
         dispatch({ type: 'IMPORT_STATE', payload: csvToAppState(text) })
+      } else {
+        setToast({ type: 'error', message: labels.importUnsupported })
+        return
       }
+      setToast({ type: 'success', message: labels.importSuccess })
     } catch (error) {
-      window.alert(error.message || labels.importError)
+      setToast({ type: 'error', message: error.message || labels.importError })
     }
   }
 
@@ -1028,7 +1046,7 @@ function App() {
 
   const handleDeleteCategory = (category) => {
     if (allCategories.length <= 1) {
-      window.alert(labels.oneCategoryMin)
+      setToast({ type: 'error', message: labels.oneCategoryMin })
       return
     }
 
@@ -1059,114 +1077,76 @@ function App() {
     <main className="min-h-screen bg-slate-950 px-4 py-6 text-slate-100 sm:px-6 lg:px-10">
       <div className="mx-auto w-full max-w-7xl space-y-4">
         <header className="app-header-card rounded-3xl border border-slate-700/80 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
               <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{labels.appTitle}</h1>
-              <p className="mt-1 text-sm text-slate-300">
-                {labels.appSubtitle}
-              </p>
+              <p className="mt-1 max-w-xl text-sm text-slate-300">{labels.appSubtitle}</p>
             </div>
-            <label className="text-sm text-slate-300">
-              {labels.currency}
-              <select
-                value={state.currency}
-                onChange={(event) =>
-                  dispatch({
-                    type: 'SET_CURRENCY',
-                    payload: event.target.value,
-                  })
-                }
-                className="ml-2 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-              >
-                {CURRENCY_OPTIONS.map((option) => (
-                  <option key={option.code} value={option.code}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm text-slate-300">
-              {labels.language}
-              <select
-                value={state.language}
-                onChange={(event) =>
-                  dispatch({
-                    type: 'SET_LANGUAGE',
-                    payload: event.target.value,
-                  })
-                }
-                className="ml-2 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-              >
-                {LANGUAGE_OPTIONS.map((option) => (
-                  <option key={option.code} value={option.code}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm text-slate-300">
-              {labels.theme}
-              <select
-                value={state.theme}
-                onChange={(event) =>
-                  dispatch({
-                    type: 'SET_THEME',
-                    payload: event.target.value,
-                  })
-                }
-                className="ml-2 rounded-lg border border-slate-600 bg-slate-900 px-2 py-1 text-sm text-slate-100"
-              >
-                {THEME_OPTIONS.map((option) => (
-                  <option key={option.code} value={option.code}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm text-slate-300">
-              {labels.startingSavings}
-              <div className="relative ml-2 inline-block align-middle">
-                <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs text-slate-400">
-                  {currencyLabel}
-                </span>
-                <NumberInput
-                  min={0}
-                  value={state.openingBalance}
-                  locale={selectedLocale}
-                  onValueChange={(value) =>
-                    dispatch({
-                      type: 'SET_OPENING_BALANCE',
-                      payload: value,
-                    })
-                  }
-                  className="h-9 w-36 rounded-lg border border-slate-600 bg-slate-900 pl-10 pr-3 text-sm text-slate-100 outline-none ring-indigo-400/40 focus:ring"
-                />
-              </div>
-            </label>
+
+            <SettingsMenu labels={labels}>
+              {[
+                { key: 'currency', label: labels.currency, value: state.currency, options: CURRENCY_OPTIONS, action: 'SET_CURRENCY' },
+                { key: 'language', label: labels.language, value: state.language, options: LANGUAGE_OPTIONS, action: 'SET_LANGUAGE' },
+                { key: 'theme', label: labels.theme, value: state.theme, options: THEME_OPTIONS, action: 'SET_THEME' },
+              ].map((field) => (
+                <label key={field.key} className="block text-xs font-medium text-slate-400">
+                  {field.label}
+                  <select
+                    value={field.value}
+                    onChange={(event) => dispatch({ type: field.action, payload: event.target.value })}
+                    className="mt-1 block h-10 w-full rounded-lg border border-slate-600 bg-slate-900 px-2 text-sm text-slate-100 outline-none ring-indigo-400/40 focus:ring"
+                  >
+                    {field.options.map((option) => (
+                      <option key={option.code} value={option.code}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <label className="block text-xs font-medium text-slate-400">
+                {labels.startingSavings}
+                <div className="relative mt-1">
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs text-slate-400">
+                    {currencyLabel}
+                  </span>
+                  <NumberInput
+                    min={0}
+                    value={state.openingBalance}
+                    locale={selectedLocale}
+                    onValueChange={(value) =>
+                      dispatch({
+                        type: 'SET_OPENING_BALANCE',
+                        payload: value,
+                      })
+                    }
+                    className="h-10 w-full rounded-lg border border-slate-600 bg-slate-900 pl-10 pr-3 text-sm text-slate-100 outline-none ring-indigo-400/40 focus:ring"
+                  />
+                </div>
+              </label>
+            </SettingsMenu>
           </div>
 
-          <div className="mt-4 inline-flex rounded-xl border border-slate-700 bg-slate-900/60 p-1">
-            <button
-              onClick={() => setActivePage('tracker')}
-              className={`rounded-lg px-3 py-1.5 text-sm transition ${
-                activePage === 'tracker'
-                  ? 'bg-indigo-500 text-slate-50'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              {labels.trackerPage}
-            </button>
-            <button
-              onClick={() => setActivePage('data')}
-              className={`rounded-lg px-3 py-1.5 text-sm transition ${
-                activePage === 'data'
-                  ? 'bg-indigo-500 text-slate-50'
-                  : 'text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              {labels.dataPage}
-            </button>
-          </div>
+          <nav className="mt-4 inline-flex rounded-xl border border-slate-700 bg-slate-900/60 p-1" role="tablist">
+            {[
+              { key: 'tracker', label: labels.trackerPage },
+              { key: 'data', label: labels.dataPage },
+            ].map((page) => (
+              <button
+                key={page.key}
+                role="tab"
+                aria-selected={activePage === page.key}
+                onClick={() => setActivePage(page.key)}
+                className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+                  activePage === page.key
+                    ? 'bg-indigo-500 text-slate-50 shadow'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {page.label}
+              </button>
+            ))}
+          </nav>
         </header>
 
         {activePage === 'tracker' ? (
@@ -1189,16 +1169,15 @@ function App() {
             {activeMonth ? (
               <>
                 <SummaryCards
-                  totalExpenses={activeMonth.totalExpenses}
-                  remaining={activeMonth.remaining}
-                  cumulative={activeMonth.cumulative}
+                  month={activeMonth}
+                  previousMonth={previousMonth}
                   currency={state.currency}
                   locale={selectedLocale}
                   modeLabel={modeLabel}
                   labels={labels}
                 />
 
-                <section className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
+                <section className="grid grid-cols-1 gap-4 lg:grid-cols-[1.25fr_1fr]">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/80 p-4">
                 <h2 className="text-sm font-semibold text-slate-100">{labels.monthlyInputs}</h2>
 
@@ -1308,6 +1287,7 @@ function App() {
                     value={newCategoryIcon}
                     onChange={setNewCategoryIcon}
                     options={CATEGORY_ICON_OPTIONS}
+                    labels={labels}
                   />
                   <input
                     value={newCategoryLabel}
@@ -1329,6 +1309,7 @@ function App() {
               <div className="space-y-4">
                 <ExpensePieChart
                   categories={activeMonth.categories}
+                  categoryMeta={state.categoryMeta}
                   currency={state.currency}
                   locale={selectedLocale}
                   labels={labels}
@@ -1336,7 +1317,7 @@ function App() {
               </div>
                 </section>
 
-                <section className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
+                <section className="grid grid-cols-1 gap-4 lg:grid-cols-[1.25fr_1fr]">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/80 p-4">
                 <h2 className="text-sm font-semibold text-slate-100">{labels.recurringBenefits}</h2>
                 <p className="mt-1 text-xs text-slate-400">
@@ -1484,7 +1465,7 @@ function App() {
               </>
             ) : null}
 
-            <section className="grid gap-4 lg:grid-cols-[1.1fr_1.3fr]">
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-[1.1fr_1.3fr]">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/80 p-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-slate-100">{labels.forecast}</h2>
@@ -1493,7 +1474,7 @@ function App() {
                     <input
                       type="number"
                       min="1"
-                      max="12"
+                      max={MAX_FORECAST_HORIZON}
                       value={state.forecastHorizon}
                       onChange={(event) =>
                         dispatch({
@@ -1559,7 +1540,7 @@ function App() {
             </section>
           </>
         ) : (
-          <section className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
+          <section className="grid grid-cols-1 gap-4 lg:grid-cols-[0.9fr_1.1fr]">
             <div className="rounded-2xl border border-slate-700 bg-slate-900/80 p-4">
               <h2 className="text-sm font-semibold text-slate-100">{labels.dataManagementTitle}</h2>
               <p className="mt-1 text-sm text-slate-400">{labels.dataManagementSub}</p>
@@ -1575,6 +1556,8 @@ function App() {
           </section>
         )}
       </div>
+
+      <Toast toast={toast} onDismiss={dismissToast} labels={labels} />
 
       <ConfirmModal
         open={confirmModal.open}

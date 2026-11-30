@@ -33,7 +33,11 @@ export default function ImportExportPanel({
             type="file"
             accept=".json,.csv"
             className="hidden"
-            onChange={(event) => onImportFile(event.target.files?.[0])}
+            onChange={(event) => {
+              onImportFile(event.target.files?.[0])
+              // Reset so picking the same file again still triggers onChange.
+              event.target.value = ''
+            }}
           />
         </label>
         <button

@@ -1,9 +1,9 @@
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import { formatCurrency } from '../../utils/format'
-
-const COLORS = ['#4E79A7', '#F28E2B', '#E15759', '#76B7B2', '#59A14F', '#EDC948', '#B07AA1', '#FF9DA7', '#9C755F', '#BAB0AC']
+import { CATEGORY_COLORS as COLORS, tooltipStyle, useChartTheme } from '../../utils/chartTheme'
 
 export default function BenefitBreakdownPieChart({ data, currency, locale, labels }) {
+  const theme = useChartTheme()
   const chartData = data.filter((item) => item.value > 0)
 
   if (!chartData.length) {
@@ -20,12 +20,15 @@ export default function BenefitBreakdownPieChart({ data, currency, locale, label
       <h3 className="text-sm font-semibold text-slate-100">{labels.monthlyExpenseBreakdownBenefits}</h3>
       <ResponsiveContainer width="100%" height="78%">
         <PieChart>
-          <Pie data={chartData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90}>
+          <Pie data={chartData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius="55%" outerRadius="90%" stroke="none">
             {chartData.map((entry, index) => (
               <Cell key={entry.name} fill={COLORS[index % COLORS.length]} />
             ))}
           </Pie>
-          <Tooltip formatter={(value) => formatCurrency(value, currency, locale)} />
+          <Tooltip
+            formatter={(value) => formatCurrency(value, currency, locale)}
+            {...tooltipStyle(theme)}
+          />
         </PieChart>
       </ResponsiveContainer>
 

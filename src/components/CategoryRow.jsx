@@ -33,16 +33,18 @@ export default function CategoryRow({
           <div className="inline-flex items-center gap-2">
             <span className="text-base leading-none">{categoryIcon || '•'}</span>
             <span>{category}</span>
-            <span className={`ml-2 rounded px-2 py-0.5 text-xs ${tagClass}`}>
-              {tagText}
-            </span>
+            {normalizedTag !== 'default' ? (
+              <span className={`ms-1 rounded px-2 py-0.5 text-xs ${tagClass}`}>
+                {tagText}
+              </span>
+            ) : null}
           </div>
           {canDelete ? (
             <button
               onClick={onDelete}
               className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
-              title={`${labels.deleteMonth} ${category}`}
-              aria-label={`${labels.deleteMonth} ${category}`}
+              title={labels.deleteCategoryAria(category)}
+              aria-label={labels.deleteCategoryAria(category)}
             >
               <TrashIcon className="h-3.5 w-3.5" />
             </button>
