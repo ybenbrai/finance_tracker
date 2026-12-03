@@ -29,7 +29,15 @@ function Delta({ current, previous, invert = false, currency, locale, labels }) 
   )
 }
 
-export default function SummaryCards({ month, previousMonth, currency, locale, modeLabel, labels }) {
+export default function SummaryCards({
+  month,
+  previousMonth,
+  expectedIncome = 0,
+  currency,
+  locale,
+  modeLabel,
+  labels,
+}) {
   const income = month.income + month.extraIncome
   const previousIncome = previousMonth
     ? previousMonth.income + previousMonth.extraIncome
@@ -41,7 +49,15 @@ export default function SummaryCards({ month, previousMonth, currency, locale, m
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <Card label={labels.income} value={formatCurrency(income, currency, locale)}>
+      <Card
+        label={labels.income}
+        value={formatCurrency(income, currency, locale)}
+        sub={
+          month.income === 0 && expectedIncome > 0
+            ? labels.expectedSalary(formatCurrency(expectedIncome, currency, locale))
+            : null
+        }
+      >
         <Delta current={income} previous={previousIncome} currency={currency} locale={locale} labels={labels} />
       </Card>
 

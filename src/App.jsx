@@ -13,6 +13,9 @@ import ConfirmModal from './components/ConfirmModal'
 import OneOffPurchases from './components/OneOffPurchases'
 import BankImport from './components/BankImport'
 import BankBalances from './components/BankBalances'
+import SavingsGoalCard from './components/SavingsGoalCard'
+import BudgetsCard from './components/BudgetsCard'
+import BackupBanner from './components/BackupBanner'
 import SettingsMenu from './components/SettingsMenu'
 import Toast from './components/Toast'
 import {
@@ -135,6 +138,23 @@ function normalizeBank(bank) {
     savingsOut: Math.max(0, toNumber(bank.savingsOut)),
     incomeForNextMonth: Math.max(0, toNumber(bank.incomeForNextMonth)),
   }
+}
+
+const DEFAULT_SAVINGS_GOAL = 1000
+
+function normalizeBudgets(budgets) {
+  if (!budgets || typeof budgets !== 'object') {
+    return {}
+  }
+  return Object.fromEntries(
+    Object.entries(budgets)
+      .map(([key, value]) => [key, toNumber(value)])
+      .filter(([, value]) => value > 0),
+  )
+}
+
+function normalizeIsoDate(value) {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : null
 }
 
 function normalizeImportRules(rules) {
@@ -272,6 +292,13 @@ function normalizeState(rawState) {
     benefitOpeningBalances,
     includeBenefitsInNet: Boolean(rawState?.includeBenefitsInNet),
     importRules: normalizeImportRules(rawState?.importRules),
+    budgets: normalizeBudgets(rawState?.budgets),
+    savingsGoal:
+      rawState?.savingsGoal === undefined || rawState?.savingsGoal === null
+        ? DEFAULT_SAVINGS_GOAL
+        : Math.max(0, toNumber(rawState.savingsGoal)),
+    lastBackupAt: normalizeIsoDate(rawState?.lastBackupAt),
+    backupSnoozedUntil: normalizeIsoDate(rawState?.backupSnoozedUntil),
     openingBalance: Math.max(0, toNumber(rawState?.openingBalance)),
     language: LANGUAGE_OPTIONS.some((option) => option.code === rawState?.language)
       ? rawState.language
@@ -635,6 +662,29 @@ function financeReducer(state, action) {
         ...state,
         includeBenefitsInNet: !state.includeBenefitsInNet,
       }
+
+    case 'SET_BUDGET': {
+      const { category, value } = action.payload
+      const budgets = { ...state.budgets }
+      if (toNumber(value) > 0) {
+        budgets[category] = toNumber(value)
+      } else {
+        delete budgets[category]
+      }
+      return { ...state, budgets }
+    }
+
+    case 'SET_BUDGETS':
+      return { ...state, budgets: normalizeBudgets({ ...state.budgets, ...action.payload }) }
+
+    case 'SET_SAVINGS_GOAL':
+      return { ...state, savingsGoal: Math.max(0, toNumber(action.payload)) }
+
+    case 'MARK_BACKUP':
+      return { ...state, lastBackupAt: action.payload, backupSnoozedUntil: null }
+
+    case 'SNOOZE_BACKUP':
+      return { ...state, backupSnoozedUntil: action.payload }
 
     case 'SET_OPENING_BALANCE':
       return {
@@ -1221,6 +1271,30 @@ function App() {
       ? allCategories
       : allCategories.filter((category) => toNumber(activeMonth.categories[category]) > 0)
 
+  // "Now" is fixed per page load (keeps rendering pure).
+  const [now] = useState(() => Date.now())
+  const currentMonthId = monthIdFromDate(new Date(now))
+  const isActiveMonthInProgress = activeMonth?.id === currentMonthId
+  const recentFullMonths = displayActualRows
+    .filter((month) => month.id < (activeMonth?.id ?? '') && month.totalExpenses > 0)
+    .slice(-3)
+  const average = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0)
+  const usualSpending = average(recentFullMonths.map((month) => month.totalExpenses))
+  const usualIncome = average(recentFullMonths.map((month) => month.income))
+  const monthProgress = isActiveMonthInProgress
+    ? {
+        day: new Date(now).getDate(),
+        daysInMonth: new Date(new Date(now).getFullYear(), new Date(now).getMonth() + 1, 0).getDate(),
+      }
+    : null
+
+  const DAY = 24 * 60 * 60 * 1000
+  const hasAnyData = displayActualRows.some((month) => month.income > 0 || month.totalExpenses > 0)
+  const showBackupBanner =
+    hasAnyData &&
+    (!state.lastBackupAt || now - Date.parse(state.lastBackupAt) > 30 * DAY) &&
+    (!state.backupSnoozedUntil || now > Date.parse(state.backupSnoozedUntil))
+
   const activeMonthIndex = displayActualRows.findIndex((month) => month.id === activeMonth?.id)
   const previousMonth = activeMonthIndex > 0 ? displayActualRows[activeMonthIndex - 1] : null
   const hasForecastData =
@@ -1263,7 +1337,13 @@ function App() {
   }
 
   const handleExportJson = () => {
-    downloadFile('finance-tracker.json', JSON.stringify(state, null, 2), 'application/json')
+    const stamp = new Date()
+    downloadFile(
+      `finance-tracker-${monthIdFromDate(stamp)}-${String(stamp.getDate()).padStart(2, '0')}.json`,
+      JSON.stringify(state, null, 2),
+      'application/json',
+    )
+    dispatch({ type: 'MARK_BACKUP', payload: stamp.toISOString() })
   }
 
   const handleExportCsv = () => {
@@ -1424,6 +1504,21 @@ function App() {
                   />
                 </div>
               </label>
+              <label className="block text-xs font-medium text-slate-400">
+                {labels.savingsGoalSetting}
+                <div className="relative mt-1">
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs text-slate-400">
+                    {currencyLabel}
+                  </span>
+                  <NumberInput
+                    min={0}
+                    value={state.savingsGoal}
+                    locale={selectedLocale}
+                    onValueChange={(value) => dispatch({ type: 'SET_SAVINGS_GOAL', payload: value })}
+                    className="h-10 w-full rounded-lg border border-slate-600 bg-slate-900 pl-10 pr-3 text-sm text-slate-100 outline-none ring-indigo-400/40 focus:ring"
+                  />
+                </div>
+              </label>
             </SettingsMenu>
           </div>
 
@@ -1450,6 +1545,18 @@ function App() {
           </nav>
         </header>
 
+        {showBackupBanner ? (
+          <BackupBanner
+            lastBackupAt={state.lastBackupAt}
+            locale={selectedLocale}
+            labels={labels}
+            onBackup={handleExportJson}
+            onSnooze={() =>
+              dispatch({ type: 'SNOOZE_BACKUP', payload: new Date(now + 7 * DAY).toISOString() })
+            }
+          />
+        ) : null}
+
         {activePage === 'tracker' ? (
           <>
             <MonthTabs
@@ -1469,7 +1576,34 @@ function App() {
 
             {activeMonth ? (
               <>
+                {monthProgress ? (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-sky-400/30 bg-sky-500/10 px-4 py-3 text-sm">
+                    <span className="font-medium text-sky-200">
+                      📅 {labels.monthInProgress(activeMonth.label, monthProgress.day, monthProgress.daysInMonth)}
+                    </span>
+                    {usualSpending > 0 ? (
+                      <div className="flex min-w-[220px] flex-1 items-center gap-3">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className={`h-full rounded-full ${
+                              activeMonth.totalExpenses > usualSpending ? 'bg-rose-400' : 'bg-sky-400'
+                            }`}
+                            style={{ width: `${Math.min(100, (activeMonth.totalExpenses / usualSpending) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="shrink-0 text-xs text-slate-300">
+                          {labels.spentVsUsual(
+                            formatCurrency(activeMonth.totalExpenses, state.currency, selectedLocale),
+                            formatCurrency(usualSpending, state.currency, selectedLocale),
+                          )}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <SummaryCards
+                  expectedIncome={isActiveMonthInProgress ? usualIncome : 0}
                   month={activeMonth}
                   previousMonth={previousMonth}
                   currency={state.currency}
@@ -1478,13 +1612,23 @@ function App() {
                   labels={labels}
                 />
 
-                <BankBalances
-                  bank={activeMonth.bank}
-                  cumulative={activeMonth.cumulative}
-                  currency={state.currency}
-                  locale={selectedLocale}
-                  labels={labels}
-                />
+                <section className="grid grid-cols-1 gap-4 lg:grid-cols-[2fr_1fr]">
+                  <BankBalances
+                    bank={activeMonth.bank}
+                    cumulative={activeMonth.cumulative}
+                    currency={state.currency}
+                    locale={selectedLocale}
+                    labels={labels}
+                  />
+                  <SavingsGoalCard
+                    goal={state.savingsGoal}
+                    months={displayActualRows}
+                    activeMonthId={activeMonth.id}
+                    currency={state.currency}
+                    locale={selectedLocale}
+                    labels={labels}
+                  />
+                </section>
 
                 <section className="grid grid-cols-1 gap-4 lg:grid-cols-[1.25fr_1fr]">
               <div className="rounded-2xl border border-slate-700 bg-slate-900/80 p-4">
@@ -1656,6 +1800,22 @@ function App() {
                   currency={state.currency}
                   locale={selectedLocale}
                   labels={labels}
+                />
+                <BudgetsCard
+                  categories={allCategories}
+                  categoryLabel={categoryLabel}
+                  categoryMeta={state.categoryMeta}
+                  budgets={state.budgets}
+                  spent={activeMonth.categories}
+                  history={displayActualRows.filter((month) => month.id < activeMonth.id)}
+                  currency={state.currency}
+                  currencyLabel={currencyLabel}
+                  locale={selectedLocale}
+                  labels={labels}
+                  onSetBudget={(category, value) =>
+                    dispatch({ type: 'SET_BUDGET', payload: { category, value } })
+                  }
+                  onSetBudgets={(budgets) => dispatch({ type: 'SET_BUDGETS', payload: budgets })}
                 />
               </div>
                 </section>
