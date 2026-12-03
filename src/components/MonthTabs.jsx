@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { CopyIcon, PlusIcon, TrashIcon } from './Icons'
 
 export default function MonthTabs({
@@ -9,14 +10,21 @@ export default function MonthTabs({
   onDeleteMonth,
   labels,
 }) {
+  const activeRef = useRef(null)
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+  }, [activeMonthId])
+
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-700/70 bg-slate-900/70 p-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]">
       {months.map((month) => {
         const isActive = month.id === activeMonthId
         return (
           <div
             key={month.id}
-            className={`flex items-center gap-1 rounded-xl px-2 py-1 text-sm transition ${
+            ref={isActive ? activeRef : undefined}
+            className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2 py-1 text-sm transition ${
               isActive
                 ? 'bg-indigo-500 text-slate-50'
                 : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
@@ -29,7 +37,7 @@ export default function MonthTabs({
             >
               {month.label}
             </button>
-            {months.length > 1 ? (
+            {isActive && months.length > 1 ? (
               <button
                 onClick={() => onDeleteMonth(month.id)}
                 className={`rounded p-0.5 leading-none transition ${
@@ -46,6 +54,7 @@ export default function MonthTabs({
           </div>
         )
       })}
+      </div>
       <button
         onClick={onAddMonth}
         className="inline-flex items-center gap-2 rounded-xl border border-indigo-400/60 px-3 py-2 text-sm text-indigo-200 hover:bg-indigo-500/15"

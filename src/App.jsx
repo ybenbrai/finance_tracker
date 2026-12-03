@@ -11,6 +11,8 @@ import NumberInput from './components/NumberInput'
 import IconPicker from './components/IconPicker'
 import ConfirmModal from './components/ConfirmModal'
 import OneOffPurchases from './components/OneOffPurchases'
+import BankImport from './components/BankImport'
+import BankBalances from './components/BankBalances'
 import SettingsMenu from './components/SettingsMenu'
 import Toast from './components/Toast'
 import {
@@ -116,7 +118,33 @@ function normalizeOneOffs(list) {
       id: String(item.id || createId()),
       name: String(item.name ?? '').slice(0, 80),
       amount: Math.max(0, toNumber(item.amount)),
+      ...(item.source === 'bank' ? { source: 'bank' } : {}),
     }))
+}
+
+function normalizeBank(bank) {
+  if (!bank || typeof bank !== 'object') {
+    return null
+  }
+  const balance = (value) =>
+    value === null || value === undefined || !Number.isFinite(Number(value)) ? null : toNumber(value)
+  return {
+    current: balance(bank.current),
+    savings: balance(bank.savings),
+    savingsIn: Math.max(0, toNumber(bank.savingsIn)),
+    savingsOut: Math.max(0, toNumber(bank.savingsOut)),
+  }
+}
+
+function normalizeImportRules(rules) {
+  if (!rules || typeof rules !== 'object') {
+    return {}
+  }
+  return Object.fromEntries(
+    Object.entries(rules)
+      .filter(([key, value]) => typeof key === 'string' && typeof value === 'string')
+      .slice(0, 2000),
+  )
 }
 
 function sumOneOffs(list) {
@@ -222,9 +250,11 @@ function normalizeState(rawState) {
       oneOffs: normalizeOneOffs(month?.oneOffs),
       benefitUsage: buildBenefitUsageMap(month?.benefitUsage),
       benefitStart: buildBenefitStartMap(month?.benefitStart),
+      bank: normalizeBank(month?.bank),
     }
   })
 
+  months.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const safeMonths = months.length ? months : [buildMonth(monthIdFromDate(new Date()), allCategories)]
 
   const activeMonthId = safeMonths.some((month) => month.id === rawState?.activeMonthId)
@@ -240,6 +270,7 @@ function normalizeState(rawState) {
     benefitsSettings,
     benefitOpeningBalances,
     includeBenefitsInNet: Boolean(rawState?.includeBenefitsInNet),
+    importRules: normalizeImportRules(rawState?.importRules),
     openingBalance: Math.max(0, toNumber(rawState?.openingBalance)),
     language: LANGUAGE_OPTIONS.some((option) => option.code === rawState?.language)
       ? rawState.language
@@ -305,6 +336,7 @@ function financeReducer(state, action) {
         oneOffs: [],
         benefitUsage: buildBenefitUsageMap(activeMonth.benefitUsage),
         benefitStart: {},
+        bank: null,
       }
 
       return {
@@ -614,6 +646,67 @@ function financeReducer(state, action) {
         ...state,
         forecastHorizon: clampForecastHorizon(action.payload, state.forecastHorizon),
       }
+
+    case 'APPLY_BANK_IMPORT': {
+      const { months: imported, newCategories = [], rules = {}, openingBalance } = action.payload
+      let customCategories = [...state.customCategories]
+      let removedDefaultCategories = [...state.removedDefaultCategories]
+      const categoryMeta = { ...state.categoryMeta }
+      newCategories.forEach(({ key, icon }) => {
+        if (DEFAULT_CATEGORIES.includes(key)) {
+          removedDefaultCategories = removedDefaultCategories.filter((name) => name !== key)
+          categoryMeta[key] = categoryMeta[key] || DEFAULT_CATEGORY_META[key]
+        } else if (!customCategories.includes(key)) {
+          customCategories = [...customCategories, key]
+          categoryMeta[key] = { icon: icon || '•', label: 'default' }
+        }
+      })
+      const allCategories = getAllCategoriesFromState({ customCategories, removedDefaultCategories })
+
+      const byId = new Map(state.months.map((month) => [month.id, month]))
+      Object.entries(imported).forEach(([monthId, data]) => {
+        const existing = byId.get(monthId) || buildMonth(monthId, allCategories)
+        byId.set(monthId, {
+          ...existing,
+          income: toNumber(data.income),
+          extraIncome: toNumber(data.extraIncome),
+          categories: allCategories.reduce((acc, category) => {
+            acc[category] = toNumber(data.categories?.[category])
+            return acc
+          }, {}),
+          // Keep one-time purchases typed by hand; replace the ones from a previous import.
+          oneOffs: [
+            ...(existing.oneOffs || []).filter((item) => item.source !== 'bank'),
+            ...normalizeOneOffs(data.oneOffs),
+          ],
+          bank: normalizeBank(data.bank),
+        })
+      })
+      const months = [...byId.values()]
+        .sort((a, b) => (a.id < b.id ? -1 : 1))
+        .map((month) => ({
+          ...month,
+          categories: allCategories.reduce((acc, category) => {
+            acc[category] = toNumber(month.categories?.[category])
+            return acc
+          }, {}),
+        }))
+      const importedIds = Object.keys(imported).sort()
+
+      return {
+        ...state,
+        customCategories,
+        removedDefaultCategories,
+        categoryMeta,
+        months,
+        activeMonthId: importedIds.at(-1) || state.activeMonthId,
+        importRules: { ...state.importRules, ...normalizeImportRules(rules) },
+        openingBalance:
+          openingBalance === null || openingBalance === undefined
+            ? state.openingBalance
+            : Math.max(0, toNumber(openingBalance)),
+      }
+    }
 
     case 'RESET_ALL_DATA':
       return normalizeState(createDefaultState())
@@ -972,6 +1065,7 @@ function App() {
     onConfirm: null,
   })
   const [toast, setToast] = useState(null)
+  const [showEmptyCategories, setShowEmptyCategories] = useState(false)
   const dismissToast = useCallback(() => setToast(null), [])
   const [newCategory, setNewCategory] = useState('')
   const [newCategoryIcon, setNewCategoryIcon] = useState('✨')
@@ -1110,6 +1204,15 @@ function App() {
   const activeMonth =
     displayActualRows.find((month) => month.id === state.activeMonthId) ||
     displayActualRows[0]
+  // With many categories, hide the ones that are empty this month (one click to show them).
+  const emptyCategoryCount = activeMonth
+    ? allCategories.filter((category) => !toNumber(activeMonth.categories[category])).length
+    : 0
+  const visibleCategories =
+    showEmptyCategories || allCategories.length <= 8 || !activeMonth
+      ? allCategories
+      : allCategories.filter((category) => toNumber(activeMonth.categories[category]) > 0)
+
   const activeMonthIndex = displayActualRows.findIndex((month) => month.id === activeMonth?.id)
   const previousMonth = activeMonthIndex > 0 ? displayActualRows[activeMonthIndex - 1] : null
   const hasForecastData =
@@ -1182,6 +1285,30 @@ function App() {
     }
   }
 
+  // Built-in categories keep their names; categories added by the bank import get friendly ones.
+  const categoryLabel = (key) =>
+    DEFAULT_CATEGORIES.includes(key) ? titleCase(key) : labels.bankCategoryNames?.[key] || titleCase(key)
+
+  const handleApplyBankImport = (payload) => {
+    const run = () => {
+      dispatch({ type: 'APPLY_BANK_IMPORT', payload })
+      setActivePage('tracker')
+      setToast({ type: 'success', message: labels.bankImported(Object.keys(payload.months).length) })
+    }
+    if (payload.replacedMonths.length) {
+      setConfirmModal({
+        open: true,
+        title: labels.confirmActionTitle,
+        message: labels.bankConfirmReplace(
+          payload.replacedMonths.map((id) => monthLabelFromId(id, selectedLocale)).join(', '),
+        ),
+        onConfirm: run,
+      })
+      return
+    }
+    run()
+  }
+
   const handleDeleteMonth = (monthId) => {
     const month = state.months.find((item) => item.id === monthId)
     if (!month) {
@@ -1215,7 +1342,7 @@ function App() {
       return
     }
 
-    const label = titleCase(category)
+    const label = categoryLabel(category)
     setConfirmModal({
       open: true,
       title: labels.confirmActionTitle,
@@ -1295,6 +1422,7 @@ function App() {
           <nav className="mt-4 inline-flex rounded-xl border border-slate-700 bg-slate-900/60 p-1" role="tablist">
             {[
               { key: 'tracker', label: labels.trackerPage },
+              { key: 'import', label: `🏦 ${labels.bankTab}` },
               { key: 'data', label: labels.dataPage },
             ].map((page) => (
               <button
@@ -1339,6 +1467,14 @@ function App() {
                   currency={state.currency}
                   locale={selectedLocale}
                   modeLabel={modeLabel}
+                  labels={labels}
+                />
+
+                <BankBalances
+                  bank={activeMonth.bank}
+                  cumulative={activeMonth.cumulative}
+                  currency={state.currency}
+                  locale={selectedLocale}
                   labels={labels}
                 />
 
@@ -1411,10 +1547,10 @@ function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {allCategories.map((category) => (
+                      {visibleCategories.map((category) => (
                         <CategoryRow
                           key={category}
-                          category={titleCase(category)}
+                          category={categoryLabel(category)}
                           value={activeMonth.categories[category]}
                           isCustom={state.customCategories.includes(category)}
                           categoryIcon={state.categoryMeta?.[category]?.icon}
@@ -1438,6 +1574,17 @@ function App() {
                       ))}
                     </tbody>
                   </table>
+                  {emptyCategoryCount > 0 && allCategories.length > 8 ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowEmptyCategories((value) => !value)}
+                      className="mt-2 text-xs text-indigo-300 hover:underline"
+                    >
+                      {showEmptyCategories
+                        ? labels.hideEmptyCategories
+                        : labels.showEmptyCategories(emptyCategoryCount)}
+                    </button>
+                  ) : null}
                 </div>
 
                 <div className="mx-auto mt-4 grid w-full max-w-3xl grid-cols-1 gap-2 sm:grid-cols-[1.2fr_0.5fr_0.8fr_auto]">
@@ -1492,6 +1639,7 @@ function App() {
                 <ExpensePieChart
                   categories={activeMonth.categories}
                   categoryMeta={state.categoryMeta}
+                  categoryLabel={categoryLabel}
                   extraSlices={
                     activeMonth.oneOffTotal > 0
                       ? [{ name: '__oneOffs', label: labels.oneOffSlice, icon: '🛍️', value: activeMonth.oneOffTotal }]
@@ -1756,6 +1904,18 @@ function App() {
               />
             </section>
           </>
+        ) : activePage === 'import' ? (
+          <BankImport
+            allCategories={allCategories}
+            categoryMeta={state.categoryMeta}
+            existingMonths={displayActualRows}
+            savedRules={state.importRules}
+            currency={state.currency}
+            locale={selectedLocale}
+            labels={labels}
+            onError={(message) => setToast({ type: 'error', message })}
+            onApply={handleApplyBankImport}
+          />
         ) : (
           <section className="grid grid-cols-1 gap-4 lg:grid-cols-[0.9fr_1.1fr]">
             <div className="rounded-2xl border border-slate-700 bg-slate-900/80 p-4">

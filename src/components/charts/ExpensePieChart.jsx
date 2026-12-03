@@ -14,6 +14,7 @@ export default function ExpensePieChart({
   categories,
   categoryMeta = {},
   extraSlices = [],
+  categoryLabel = toLabel,
   currency,
   locale,
   labels,
@@ -22,7 +23,7 @@ export default function ExpensePieChart({
   const data = [
     ...Object.entries(categories).map(([name, value]) => ({
       name,
-      label: toLabel(name),
+      label: categoryLabel(name),
       icon: categoryMeta[name]?.icon,
       value: toNumber(value),
     })),
