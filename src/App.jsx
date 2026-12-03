@@ -133,6 +133,7 @@ function normalizeBank(bank) {
     savings: balance(bank.savings),
     savingsIn: Math.max(0, toNumber(bank.savingsIn)),
     savingsOut: Math.max(0, toNumber(bank.savingsOut)),
+    incomeForNextMonth: Math.max(0, toNumber(bank.incomeForNextMonth)),
   }
 }
 
@@ -666,6 +667,11 @@ function financeReducer(state, action) {
       const byId = new Map(state.months.map((month) => [month.id, month]))
       Object.entries(imported).forEach(([monthId, data]) => {
         const existing = byId.get(monthId) || buildMonth(monthId, allCategories)
+        if (data.incomeOnly) {
+          // Only a salary paid ahead lands here: set the income, keep everything else.
+          byId.set(monthId, { ...existing, income: toNumber(data.income) })
+          return
+        }
         byId.set(monthId, {
           ...existing,
           income: toNumber(data.income),
@@ -691,7 +697,9 @@ function financeReducer(state, action) {
             return acc
           }, {}),
         }))
-      const importedIds = Object.keys(imported).sort()
+      const importedIds = Object.keys(imported)
+        .filter((id) => !imported[id].incomeOnly)
+        .sort()
 
       return {
         ...state,

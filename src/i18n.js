@@ -343,6 +343,10 @@ export const TRANSLATIONS = {
 
 const EXTRA_TRANSLATIONS = {
   en: {
+    bankSalaryAhead: 'My salary arrives at the end of the month for the next month',
+    bankSalaryAheadSub: 'Salary received from the 20th onwards is counted in the following month, so each month has the salary you live on.',
+    bankSalaryFirstMonth: (month) => `${month}'s salary was paid before your export starts, so enter it by hand or export from one month earlier.`,
+    bankPaidAheadNote: (amount) => `Includes ${amount} salary already received for next month.`,
     showEmptyCategories: (count) => `Show ${count} empty ${count === 1 ? 'category' : 'categories'}`,
     hideEmptyCategories: 'Hide empty categories',
     bankShowSmallGuesses: (count) => `Show ${count} small guesses too`,
@@ -450,6 +454,10 @@ const EXTRA_TRANSLATIONS = {
     total: 'Total',
   },
   fr: {
+    bankSalaryAhead: 'Mon salaire arrive en fin de mois pour le mois suivant',
+    bankSalaryAheadSub: 'Le salaire recu a partir du 20 est compte le mois suivant, pour que chaque mois ait le salaire avec lequel vous vivez.',
+    bankSalaryFirstMonth: (month) => `Le salaire de ${month} a ete verse avant le debut de votre export : saisissez-le a la main ou exportez depuis un mois plus tot.`,
+    bankPaidAheadNote: (amount) => `Inclut ${amount} de salaire deja recu pour le mois prochain.`,
     showEmptyCategories: (count) => `Afficher ${count} ${count === 1 ? 'categorie vide' : 'categories vides'}`,
     hideEmptyCategories: 'Masquer les categories vides',
     bankShowSmallGuesses: (count) => `Afficher aussi ${count} petites suppositions`,

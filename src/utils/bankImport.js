@@ -464,6 +464,27 @@ function monthEndBalances(file, monthIds) {
   return { balances: result, opening: round2(first.balance - first.amount), firstMonth }
 }
 
+function nextMonthId(monthId) {
+  const [year, month] = monthId.split('-').map(Number)
+  const date = new Date(year, month, 1)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** Day of the month from which a salary is treated as next month's money. */
+export const SALARY_SHIFT_DAY = 20
+
+/**
+ * True when the salary usually arrives at the end of the month (paid ahead for the next one).
+ */
+export function detectSalaryPaidAhead(parsedFiles, targets) {
+  const days = parsedFiles
+    .flatMap((file) => file.transactions)
+    .filter((tx) => targets[tx.groupKey] === 'base' && tx.amount >= 500 && tx.date)
+    .map((tx) => Number(tx.date.slice(8, 10)))
+  if (days.length < 2) return false
+  return days.filter((day) => day >= SALARY_SHIFT_DAY).length >= days.length * 0.6
+}
+
 function previousMonthId(monthId) {
   const [year, month] = monthId.split('-').map(Number)
   const date = new Date(year, month - 2, 1)
@@ -474,8 +495,10 @@ function previousMonthId(monthId) {
  * Turn categorised transactions into per-month tracker values.
  * `roles` maps account -> 'current' | 'savings'; `targets` maps groupKey -> target.
  */
-export function aggregateImport({ parsedFiles, roles, targets, months }) {
+export function aggregateImport({ parsedFiles, roles, targets, months, salaryPaidAhead = false }) {
   const monthSet = new Set(months)
+  const exportMonths = new Set(parsedFiles.flatMap((file) => file.transactions.map((tx) => tx.monthId)))
+  const lastExportMonth = [...exportMonths].sort().at(-1)
   const hasSavingsFile = parsedFiles.some((file) => roles[file.account] === 'savings')
   const result = {}
   months.forEach((monthId) => {
@@ -484,9 +507,23 @@ export function aggregateImport({ parsedFiles, roles, targets, months }) {
       extraIncome: 0,
       categories: {},
       oneOffs: [],
-      bank: { current: null, savings: null, savingsIn: 0, savingsOut: 0 },
+      bank: { current: null, savings: null, savingsIn: 0, savingsOut: 0, incomeForNextMonth: 0 },
     }
   })
+  // Months that only receive a salary paid ahead (e.g. next January): merged, not replaced.
+  const ensureIncomeOnlyMonth = (monthId) => {
+    if (!result[monthId]) {
+      result[monthId] = {
+        incomeOnly: true,
+        income: 0,
+        extraIncome: 0,
+        categories: {},
+        oneOffs: [],
+        bank: { current: null, savings: null, savingsIn: 0, savingsOut: 0, incomeForNextMonth: 0 },
+      }
+    }
+    return result[monthId]
+  }
 
   parsedFiles.forEach((file) => {
     const role = roles[file.account] || 'current'
@@ -507,6 +544,17 @@ export function aggregateImport({ parsedFiles, roles, targets, months }) {
       }
       if (target === 'ignore') return
       if (target === 'base') {
+        const day = tx.date ? Number(tx.date.slice(8, 10)) : 0
+        if (salaryPaidAhead && day >= SALARY_SHIFT_DAY) {
+          const next = nextMonthId(tx.monthId)
+          // Shift into next month when it is imported too, or lies after the export.
+          if (monthSet.has(next) || next > lastExportMonth) {
+            const destination = monthSet.has(next) ? result[next] : ensureIncomeOnlyMonth(next)
+            destination.income += tx.amount
+            month.bank.incomeForNextMonth += tx.amount
+            return
+          }
+        }
         month.income += tx.amount
         return
       }
@@ -553,6 +601,7 @@ export function aggregateImport({ parsedFiles, roles, targets, months }) {
     month.extraIncome = round2(month.extraIncome)
     month.bank.savingsIn = round2(month.bank.savingsIn)
     month.bank.savingsOut = round2(month.bank.savingsOut)
+    month.bank.incomeForNextMonth = round2(month.bank.incomeForNextMonth)
   })
 
   // Real balances at the end of each month, summed per role.
@@ -564,6 +613,7 @@ export function aggregateImport({ parsedFiles, roles, targets, months }) {
     const allMonths = new Set([...months, ...(beforeFirst ? [beforeFirst] : [])])
     const { balances = {}, opening = 0, firstMonth: fileFirst } = monthEndBalances(file, allMonths)
     months.forEach((monthId) => {
+      if (!result[monthId]) return
       const value = balances[monthId]
       if (value === null || value === undefined) return
       const bank = result[monthId].bank

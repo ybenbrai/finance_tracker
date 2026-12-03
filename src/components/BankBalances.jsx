@@ -7,7 +7,9 @@ export default function BankBalances({ bank, cumulative, currency, locale, label
   }
   const money = (value) => formatCurrency(value, currency, locale)
   const total = (bank.current || 0) + (bank.savings || 0)
-  const difference = Math.round((cumulative - total) * 100) / 100
+  // A salary received at the end of this month but counted for next month is in the bank already.
+  const paidAhead = bank.incomeForNextMonth || 0
+  const difference = Math.round((cumulative + paidAhead - total) * 100) / 100
   const moved = (bank.savingsIn || 0) - (bank.savingsOut || 0)
 
   return (
@@ -20,6 +22,9 @@ export default function BankBalances({ bank, cumulative, currency, locale, label
             : labels.bankDifference(money(Math.abs(difference)), difference > 0)}
         </p>
       </div>
+      {paidAhead > 0 ? (
+        <p className="mt-1 text-xs text-slate-400">{labels.bankPaidAheadNote(money(paidAhead))}</p>
+      ) : null}
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div>
           <p className="text-xs text-slate-400">{labels.bankRoles.current}</p>

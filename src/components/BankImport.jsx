@@ -3,6 +3,7 @@ import {
   SUGGESTED_CATEGORIES,
   aggregateImport,
   buildGroups,
+  detectSalaryPaidAhead,
   parseBankExport,
   suggestTargets,
 } from '../utils/bankImport'
@@ -22,6 +23,8 @@ function titleCase(value) {
 function maskAccount(account) {
   return `•••• ${String(account).slice(-4)}`
 }
+
+const SALARY_RULE_KEY = '__salaryPaidAhead'
 
 const SPECIAL_TARGETS = {
   base: '💼',
@@ -99,13 +102,23 @@ export default function BankImport({
     return result
   }, [groups, overrides, savedRules, suggestions])
 
+  const detectedPaidAhead = useMemo(() => detectSalaryPaidAhead(parsedFiles, targets), [parsedFiles, targets])
+  const [salaryChoice, setSalaryChoice] = useState(null)
+  const savedSalaryChoice =
+    savedRules?.[SALARY_RULE_KEY] === 'yes' ? true : savedRules?.[SALARY_RULE_KEY] === 'no' ? false : null
+  const salaryPaidAhead = salaryChoice ?? savedSalaryChoice ?? detectedPaidAhead
+
   const aggregate = useMemo(
     () =>
       selectedMonths.length
-        ? aggregateImport({ parsedFiles, roles, targets, months: selectedMonths })
+        ? aggregateImport({ parsedFiles, roles, targets, months: selectedMonths, salaryPaidAhead })
         : null,
-    [parsedFiles, roles, targets, selectedMonths],
+    [parsedFiles, roles, targets, selectedMonths, salaryPaidAhead],
   )
+  // With a salary paid ahead, the first imported month's own salary arrived before the export started.
+  const firstMonthMissingSalary =
+    salaryPaidAhead && aggregate && selectedMonths[0] === availableMonths[0] &&
+    !(aggregate.months[selectedMonths[0]]?.income > 0)
 
   const totals = useMemo(() => {
     if (!aggregate) return null
@@ -186,7 +199,7 @@ export default function BankImport({
     onApply({
       months: aggregate.months,
       newCategories,
-      rules: { ...targets },
+      rules: { ...targets, [SALARY_RULE_KEY]: salaryPaidAhead ? 'yes' : 'no' },
       openingBalance: canSetOpening && useBankOpening ? aggregate.openingBalance : null,
       replacedMonths: selectedMonths.filter((id) => monthsWithData.has(id)),
     })
@@ -420,6 +433,24 @@ export default function BankImport({
 
           {totals ? (
             <>
+              {/* Salary timing */}
+              <label className="mt-5 flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={salaryPaidAhead}
+                  onChange={(event) => setSalaryChoice(event.target.checked)}
+                />
+                <span>
+                  <span className="font-medium text-slate-100">{labels.bankSalaryAhead}</span>
+                  <span className="mt-0.5 block text-xs text-slate-400">
+                    {labels.bankSalaryAheadSub}
+                    {firstMonthMissingSalary
+                      ? ` ${labels.bankSalaryFirstMonth(monthLabelFromId(selectedMonths[0], locale))}`
+                      : ''}
+                  </span>
+                </span>
+              </label>
               {/* Summary */}
               <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {[
