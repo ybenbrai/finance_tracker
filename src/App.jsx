@@ -78,6 +78,17 @@ function buildBenefitUsageMap(incoming = {}) {
   }, {})
 }
 
+/** Per-month manual corrections of a card's balance on the 1st (absent = calculated automatically). */
+function buildBenefitStartMap(incoming = {}) {
+  return Object.keys(BENEFIT_WALLETS).reduce((acc, key) => {
+    const raw = incoming?.[key]
+    if (raw !== null && raw !== undefined && raw !== '' && Number.isFinite(Number(raw))) {
+      acc[key] = Math.max(0, toNumber(raw))
+    }
+    return acc
+  }, {})
+}
+
 function buildBenefitOpeningBalancesMap(incoming = {}) {
   return Object.keys(BENEFIT_WALLETS).reduce((acc, key) => {
     acc[key] = Math.max(0, toNumber(incoming?.[key]))
@@ -144,6 +155,7 @@ function buildMonth(id, categories) {
     categories: buildCategoryMap(categories),
     oneOffs: [],
     benefitUsage: buildBenefitUsageMap(),
+    benefitStart: {},
   }
 }
 
@@ -209,6 +221,7 @@ function normalizeState(rawState) {
       categories,
       oneOffs: normalizeOneOffs(month?.oneOffs),
       benefitUsage: buildBenefitUsageMap(month?.benefitUsage),
+      benefitStart: buildBenefitStartMap(month?.benefitStart),
     }
   })
 
@@ -291,6 +304,7 @@ function financeReducer(state, action) {
         categories: { ...activeMonth.categories },
         oneOffs: [],
         benefitUsage: buildBenefitUsageMap(activeMonth.benefitUsage),
+        benefitStart: {},
       }
 
       return {
@@ -424,6 +438,28 @@ function financeReducer(state, action) {
               }
             : month,
         ),
+      }
+    }
+
+    case 'SET_BENEFIT_START': {
+      const { monthId, benefitKey, value } = action.payload
+      if (!BENEFIT_WALLETS[benefitKey]) {
+        return state
+      }
+      return {
+        ...state,
+        months: state.months.map((month) => {
+          if (month.id !== monthId) {
+            return month
+          }
+          const benefitStart = { ...(month.benefitStart || {}) }
+          if (value === null || value === undefined) {
+            delete benefitStart[benefitKey]
+          } else {
+            benefitStart[benefitKey] = Math.max(0, toNumber(value))
+          }
+          return { ...month, benefitStart }
+        }),
       }
     }
 
@@ -617,7 +653,10 @@ function computeRows(months, benefitsSettings, benefitOpeningBalances) {
         : settings.rollover
           ? toNumber(runningBalances[key])
           : 0
-      const startBalance = carried + credited
+      const autoStartBalance = carried + credited
+      const manualStart = month.benefitStart?.[key]
+      const isStartEdited = Number.isFinite(manualStart)
+      const startBalance = isStartEdited ? manualStart : autoStartBalance
       const used = Math.max(0, toNumber(month.benefitUsage?.[key]))
       const endBalance = Math.max(0, startBalance - used)
 
@@ -626,6 +665,8 @@ function computeRows(months, benefitsSettings, benefitOpeningBalances) {
         credited,
         used,
         startBalance,
+        autoStartBalance,
+        isStartEdited,
         endBalance,
       }
       return acc
@@ -717,6 +758,7 @@ function appStateToCsv(state) {
     ...benefitKeys.map((key) => `benefitRollover:${key}`),
     ...benefitKeys.map((key) => `benefitEnabled:${key}`),
     'oneOffs',
+    ...benefitKeys.map((key) => `benefitStart:${key}`),
   ]
 
   const lines = state.months.map((month) => {
@@ -752,6 +794,10 @@ function appStateToCsv(state) {
         (month.oneOffs || []).map(({ name, amount }) => ({ name, amount: toNumber(amount) })),
       ),
     )
+    benefitKeys.forEach((key) => {
+      const value = month.benefitStart?.[key]
+      row.push(Number.isFinite(value) ? value : '')
+    })
     return row.map(toCsvValue).join(',')
   })
 
@@ -813,6 +859,10 @@ function csvToAppState(csvText) {
     }))
 
   const oneOffsColumnIndex = header.indexOf('oneOffs')
+  const benefitStartColumns = header
+    .map((name, index) => ({ name, index }))
+    .filter((item) => item.name.startsWith('benefitStart:'))
+    .map((item) => ({ index: item.index, key: item.name.replace('benefitStart:', '') }))
 
   const categories = categoryColumns.map((item) => item.category)
   const customCategories = categories.filter((category) => !DEFAULT_CATEGORIES.includes(category))
@@ -859,6 +909,10 @@ function csvToAppState(csvText) {
       categories: monthCategories,
       oneOffs,
       benefitUsage,
+      benefitStart: benefitStartColumns.reduce((acc, column) => {
+        acc[column.key] = values[column.index]
+        return acc
+      }, {}),
       currency,
       includeBenefitsInNet,
       openingBalance,
@@ -1067,7 +1121,6 @@ function App() {
     )
   const displayForecastRows = hasForecastData ? forecastRows : []
   const benefitEntries = Object.entries(BENEFIT_WALLETS)
-  const firstMonthLabel = displayActualRows[0]?.label ?? ''
   const benefitBreakdownData = benefitEntries.map(([key, config]) => ({
     name: `${config.icon} ${config.name}`,
     value: toNumber(activeMonth?.benefits?.[key]?.used),
@@ -1491,32 +1544,59 @@ function App() {
                         </div>
 
                         <div>
-                            <p
-                              className="mb-1 truncate text-xs text-slate-400"
-                              title={labels.startingBalanceHint(firstMonthLabel)}
-                            >
-                              {labels.currentAmount}
-                            </p>
+                          <p
+                            className="mb-1 truncate text-xs text-slate-400"
+                            title={labels.balanceOnFirstHint(activeMonth.label)}
+                          >
+                            {labels.balanceOnFirst(activeMonth.label)}
+                          </p>
                           <div className="relative">
                             <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-xs text-slate-400">
                               {currencyLabel}
                             </span>
                             <NumberInput
                               min={0}
-                              value={state.benefitOpeningBalances?.[key] ?? 0}
+                              value={benefitMonth?.startBalance ?? 0}
                               locale={selectedLocale}
-                              onValueChange={(value) =>
+                              onValueChange={(value) => {
+                                // Focus/blur re-send the same value: only store a real correction.
+                                if (toNumber(value) === toNumber(benefitMonth?.startBalance)) {
+                                  return
+                                }
                                 dispatch({
-                                  type: 'UPDATE_BENEFIT_OPENING_BALANCE',
-                                  payload: {
-                                    benefitKey: key,
-                                    value,
-                                  },
+                                  type: 'SET_BENEFIT_START',
+                                  payload: { monthId: activeMonth.id, benefitKey: key, value },
                                 })
-                              }
-                              className="h-10 w-full rounded-lg border border-slate-600 bg-slate-900 pl-10 pr-3 text-sm text-slate-100 outline-none ring-indigo-400/40 focus:ring"
+                              }}
+                              className={`h-10 w-full rounded-lg border bg-slate-900 pl-10 pr-3 text-sm text-slate-100 outline-none ring-indigo-400/40 focus:ring ${
+                                benefitMonth?.isStartEdited ? 'border-amber-400/70' : 'border-slate-600'
+                              }`}
                             />
                           </div>
+                          {benefitMonth?.isStartEdited ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                dispatch({
+                                  type: 'SET_BENEFIT_START',
+                                  payload: { monthId: activeMonth.id, benefitKey: key, value: null },
+                                })
+                              }
+                              className="mt-1 text-[11px] text-amber-300 hover:underline"
+                            >
+                              {labels.editedResetTo(
+                                formatCurrency(benefitMonth.autoStartBalance, state.currency, selectedLocale),
+                              )}
+                            </button>
+                          ) : (
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              {benefitMonth?.credited
+                                ? labels.autoWithRefill(
+                                    formatCurrency(benefitMonth.credited, state.currency, selectedLocale),
+                                  )
+                                : labels.autoCalculated}
+                            </p>
+                          )}
                         </div>
 
                         <div>
@@ -1576,19 +1656,6 @@ function App() {
                           <p className="text-[11px] text-slate-400">{labels.usedThisMonth}</p>
                           <p className="text-sm font-semibold text-cyan-300">
                             {formatCurrency(benefitMonth?.used ?? 0, state.currency, selectedLocale)}
-                          </p>
-                          <p
-                            className="mt-1 text-[11px] text-slate-400"
-                            title={
-                              benefitMonth?.credited
-                                ? labels.refillAdded(formatCurrency(benefitMonth.credited, state.currency, selectedLocale))
-                                : undefined
-                            }
-                          >
-                            {labels.startOfMonth}:{' '}
-                            <span className="tabular-nums text-slate-300">
-                              {formatCurrency(benefitMonth?.startBalance ?? 0, state.currency, selectedLocale)}
-                            </span>
                           </p>
                         </div>
                       </div>
